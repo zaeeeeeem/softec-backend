@@ -1,0 +1,622 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TransactionType {
+  PURCHASE
+  SALE
+  SUPPLIER_PAYMENT
+  CUSTOMER_PAYMENT
+  SUPPLIER_RETURN
+  CUSTOMER_RETURN
+  INTERNAL_TRANSFER
+  ADJUSTMENT
+}
+
+enum TransactionStatus {
+  DRAFT
+  POSTED
+  VOIDED
+}
+
+enum ExpenseStatus {
+  DRAFT
+  POSTED
+  VOIDED
+}
+
+enum PaymentAccountType {
+  CASH
+  BANK
+  WALLET
+  CARD
+}
+
+enum DeliveryType {
+  STORE_PICKUP
+  HOME_DELIVERY
+}
+
+enum ImportSourceType {
+  CSV
+  EXCEL
+  MANUAL
+}
+
+enum ImportModule {
+  SUPPLIERS
+  CUSTOMERS
+  PRODUCTS
+  OPENING_BALANCES
+  TRANSACTIONS
+}
+
+enum ImportStatus {
+  PENDING_MAPPING
+  VALIDATED
+  PROCESSING
+  COMPLETED
+  FAILED
+  ROLLED_BACK
+}
+
+enum ImportRowStatus {
+  PENDING
+  VALID
+  INVALID
+  SUCCESS
+  FAILED
+}
+
+// ─── New COA enums ────────────────────────────────────────────────────────────
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  COGS
+  EXPENSE
+}
+
+enum AccountSubtype {
+  CASH
+  ACCOUNTS_RECEIVABLE
+  INVENTORY
+  OTHER_ASSET
+  ACCOUNTS_PAYABLE
+  ACCRUED_LIABILITY
+  OPENING_CAPITAL
+  RETAINED_EARNINGS
+  SALES_REVENUE
+  SALES_RETURNS
+  INVENTORY_GAIN
+  COST_OF_GOODS_SOLD
+  OPERATING_EXPENSE
+}
+
+enum JournalEntrySourceType {
+  TRANSACTION
+  EXPENSE
+  OPENING_BALANCE
+  MANUAL
+}
+
+// ─── Core models ──────────────────────────────────────────────────────────────
+
+model Tenant {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  baseCurrency String   @default("PKR") @map("base_currency")
+  timezone     String   @default("Asia/Karachi")
+  status       String   @default("ACTIVE")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  users             User[]
+  suppliers         Supplier[]
+  customers         Customer[]
+  products          Product[]
+  productVariants   ProductVariant[]
+  paymentAccounts   PaymentAccount[]
+  expenseCategories ExpenseCategory[]
+  expenses          Expense[]
+  transactions      Transaction[]
+  transactionLines  TransactionLine[]
+  allocations       Allocation[]
+  importBatches     ImportBatch[]
+  importRows        ImportRow[]
+  documentSequences DocumentSequence[]
+  accounts          Account[]
+  journalEntries    JournalEntry[]
+
+  @@map("tenants")
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  fullName     String    @map("full_name")
+  email        String
+  passwordHash String    @map("password_hash")
+  role         String    @default("OWNER")
+  status       String    @default("ACTIVE")
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant              Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdTransactions Transaction[] @relation("TransactionCreatedBy")
+  voidedTransactions  Transaction[] @relation("TransactionVoidedBy")
+  suppliers           Supplier[]
+  customers           Customer[]
+  products            Product[]
+  productVariants     ProductVariant[]
+  paymentAccounts     PaymentAccount[]
+  expenseCategories   ExpenseCategory[]
+  createdExpenses     Expense[]     @relation("ExpenseCreatedBy")
+  voidedExpenses      Expense[]     @relation("ExpenseVoidedBy")
+  transactionLines    TransactionLine[]
+  allocations         Allocation[]
+  importBatches       ImportBatch[]
+  refreshTokens       RefreshToken[]
+
+  @@unique([email])
+  @@index([tenantId])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  issuedAt  DateTime  @default(now()) @map("issued_at") @db.Timestamptz(6)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Supplier {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  phone     String
+  address   String?
+  notes     String?
+  status    String   @default("ACTIVE")
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdByUser     User?              @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+  transactions      Transaction[]
+  journalEntryLines JournalEntryLine[]
+
+  @@index([tenantId, name])
+  @@unique([tenantId, phone])
+  @@map("suppliers")
+}
+
+model Customer {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  phone     String
+  address   String?
+  notes     String?
+  isWalkIn  Boolean  @default(false) @map("is_walk_in")
+  status    String   @default("ACTIVE")
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdByUser     User?              @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+  transactions      Transaction[]
+  journalEntryLines JournalEntryLine[]
+
+  @@index([tenantId, name])
+  @@unique([tenantId, phone])
+  @@map("customers")
+}
+
+model Product {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  sku       String?
+  category  String?
+  unit      String?  @default("piece")
+  status    String   @default("ACTIVE")
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdByUser User?            @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+  variants      ProductVariant[]
+
+  @@unique([tenantId, sku])
+  @@index([tenantId, name])
+  @@map("products")
+}
+
+model ProductVariant {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  productId String   @map("product_id") @db.Uuid
+  size      String   @default("one-size")
+  sku       String?
+  avgCost   Int      @default(0) @map("avg_cost")
+  status    String   @default("ACTIVE")
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  product           Product            @relation(fields: [productId], references: [id], onDelete: Restrict)
+  createdByUser     User?              @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+  transactionLines  TransactionLine[]
+  journalEntryLines JournalEntryLine[]
+
+  @@unique([tenantId, productId, size])
+  @@index([tenantId, productId])
+  @@map("product_variants")
+}
+
+model PaymentAccount {
+  id             String             @id @default(uuid()) @db.Uuid
+  tenantId       String             @map("tenant_id") @db.Uuid
+  name           String
+  type           PaymentAccountType
+  status         String             @default("ACTIVE")
+  legacyOpeningBalance Int          @default(0) @map("legacy_opening_balance")
+  createdBy      String?            @map("created_by") @db.Uuid
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdByUser     User?              @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+  fromTransfers     Transaction[]      @relation("FromPaymentAccount")
+  toTransfers       Transaction[]      @relation("ToPaymentAccount")
+  expenses          Expense[]
+  journalEntryLines JournalEntryLine[]
+
+  @@unique([tenantId, name])
+  @@map("payment_accounts")
+}
+
+model ExpenseCategory {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  name        String
+  description String?
+  isSystem    Boolean  @default(false) @map("is_system")
+  status      String   @default("ACTIVE")
+  createdBy   String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdByUser User?     @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+  expenses      Expense[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId, status, name])
+  @@map("expense_categories")
+}
+
+model Expense {
+  id                String        @id @default(uuid()) @db.Uuid
+  tenantId          String        @map("tenant_id") @db.Uuid
+  expenseDate       DateTime      @map("expense_date") @db.Date
+  amount            Int
+  expenseCategoryId String        @map("expense_category_id") @db.Uuid
+  paymentAccountId  String?       @map("payment_account_id") @db.Uuid
+  description       String?
+  status            ExpenseStatus @default(DRAFT)
+  series            String?
+  documentNumber    String?       @map("document_number")
+  idempotencyKey    String?       @map("idempotency_key")
+  voidReason        String?       @map("void_reason")
+  voidedAt          DateTime?     @map("voided_at") @db.Timestamptz(6)
+  voidedBy          String?       @map("voided_by") @db.Uuid
+  createdBy         String?       @map("created_by") @db.Uuid
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  category        ExpenseCategory @relation(fields: [expenseCategoryId], references: [id], onDelete: Restrict)
+  paymentAccount  PaymentAccount? @relation(fields: [paymentAccountId], references: [id], onDelete: Restrict)
+  createdByUser   User?           @relation("ExpenseCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  voidedByUser    User?           @relation("ExpenseVoidedBy", fields: [voidedBy], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, idempotencyKey])
+  @@unique([tenantId, series, documentNumber])
+  @@index([tenantId, expenseDate])
+  @@index([tenantId, status, expenseDate])
+  @@index([tenantId, expenseCategoryId, expenseDate])
+  @@map("expenses")
+}
+
+model Transaction {
+  id                   String            @id @default(uuid()) @db.Uuid
+  tenantId             String            @map("tenant_id") @db.Uuid
+  type                 TransactionType
+  status               TransactionStatus @default(DRAFT)
+  series               String?
+  documentNumber       String?           @map("document_number")
+  transactionDate      DateTime          @map("transaction_date") @db.Date
+  postedAt             DateTime?         @map("posted_at") @db.Timestamptz(6)
+  supplierId           String?           @map("supplier_id") @db.Uuid
+  customerId           String?           @map("customer_id") @db.Uuid
+  subtotal             Int               @default(0)
+  discountTotal        Int               @default(0) @map("discount_total")
+  deliveryFee          Int               @default(0) @map("delivery_fee")
+  totalAmount          Int               @default(0) @map("total_amount")
+  paidNow              Int               @default(0) @map("paid_now")
+  deliveryType         DeliveryType?     @map("delivery_type")
+  deliveryAddress      String?           @map("delivery_address")
+  deliveredBy          String?           @map("delivered_by")
+  deliveryNotes        String?           @map("delivery_notes")
+  fromPaymentAccountId String?           @map("from_payment_account_id") @db.Uuid
+  toPaymentAccountId   String?           @map("to_payment_account_id") @db.Uuid
+  idempotencyKey       String?           @map("idempotency_key")
+  voidReason           String?           @map("void_reason")
+  voidedAt             DateTime?         @map("voided_at") @db.Timestamptz(6)
+  voidedBy             String?           @map("voided_by") @db.Uuid
+  createdBy            String?           @map("created_by") @db.Uuid
+  notes                String?
+  source               String?
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant             Tenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  supplier           Supplier?       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  customer           Customer?       @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  fromPaymentAccount PaymentAccount? @relation("FromPaymentAccount", fields: [fromPaymentAccountId], references: [id], onDelete: Restrict)
+  toPaymentAccount   PaymentAccount? @relation("ToPaymentAccount", fields: [toPaymentAccountId], references: [id], onDelete: Restrict)
+  createdByUser      User?           @relation("TransactionCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  voidedByUser       User?           @relation("TransactionVoidedBy", fields: [voidedBy], references: [id], onDelete: SetNull)
+
+  transactionLines   TransactionLine[]
+  paymentAllocations Allocation[]      @relation("PaymentAllocations")
+  appliesAllocations Allocation[]      @relation("AppliesAllocations")
+
+  @@unique([tenantId, type, series, documentNumber])
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, transactionDate])
+  @@index([tenantId, type, status])
+  @@index([tenantId, type, series, documentNumber])
+  @@map("transactions")
+}
+
+model TransactionLine {
+  id                      String   @id @default(uuid()) @db.Uuid
+  tenantId                String   @map("tenant_id") @db.Uuid
+  transactionId           String   @map("transaction_id") @db.Uuid
+  variantId               String   @map("variant_id") @db.Uuid
+  description             String?
+  quantity                Int
+  unit                    String?
+  unitPrice               Int      @default(0) @map("unit_price")
+  unitCost                Int      @default(0) @map("unit_cost")
+  discountAmount          Int      @default(0) @map("discount_amount")
+  lineTotal               Int      @default(0) @map("line_total")
+  costTotal               Int      @default(0) @map("cost_total")
+  sourceTransactionLineId String?  @map("source_transaction_line_id") @db.Uuid
+  createdBy               String?  @map("created_by") @db.Uuid
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  transaction   Transaction      @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  variant       ProductVariant   @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  sourceLine    TransactionLine? @relation("ReturnSourceLine", fields: [sourceTransactionLineId], references: [id], onDelete: Restrict)
+  returnLines   TransactionLine[] @relation("ReturnSourceLine")
+  createdByUser User?             @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, transactionId])
+  @@index([tenantId, sourceTransactionLineId])
+  @@map("transaction_lines")
+}
+
+model Allocation {
+  id                     String   @id @default(uuid()) @db.Uuid
+  tenantId               String   @map("tenant_id") @db.Uuid
+  paymentTransactionId   String   @map("payment_transaction_id") @db.Uuid
+  appliesToTransactionId String   @map("applies_to_transaction_id") @db.Uuid
+  amountApplied          Int      @map("amount_applied")
+  notes                  String?
+  createdBy              String?  @map("created_by") @db.Uuid
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant               Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  paymentTransaction   Transaction @relation("PaymentAllocations", fields: [paymentTransactionId], references: [id], onDelete: Restrict)
+  appliesToTransaction Transaction @relation("AppliesAllocations", fields: [appliesToTransactionId], references: [id], onDelete: Restrict)
+  createdByUser        User?       @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, paymentTransactionId])
+  @@index([tenantId, appliesToTransactionId])
+  @@map("allocations")
+}
+
+model ImportBatch {
+  id          String           @id @default(uuid()) @db.Uuid
+  tenantId    String           @map("tenant_id") @db.Uuid
+  sourceType  ImportSourceType @map("source_type")
+  module      ImportModule
+  fileName    String?          @map("file_name")
+  status      ImportStatus
+  totalRows   Int              @default(0) @map("total_rows")
+  successRows Int              @default(0) @map("success_rows")
+  failedRows  Int              @default(0) @map("failed_rows")
+  createdBy   String?          @map("created_by") @db.Uuid
+  notes       String?
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  createdByUser User?       @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+  importRows    ImportRow[]
+
+  @@index([tenantId, module, createdAt])
+  @@map("import_batches")
+}
+
+model ImportRow {
+  id                String          @id @default(uuid()) @db.Uuid
+  tenantId          String          @map("tenant_id") @db.Uuid
+  importBatchId     String          @map("import_batch_id") @db.Uuid
+  rowNumber         Int             @map("row_number")
+  rawDataJson       Json            @map("raw_data_json") @db.JsonB
+  status            ImportRowStatus
+  errorMessage      String?         @map("error_message")
+  createdRecordType String?         @map("created_record_type")
+  createdRecordId   String?         @map("created_record_id") @db.Uuid
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  importBatch ImportBatch @relation(fields: [importBatchId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, importBatchId, rowNumber])
+  @@index([tenantId, importBatchId, status])
+  @@map("import_rows")
+}
+
+model DocumentSequence {
+  id              String @id @default(uuid()) @db.Uuid
+  tenantId        String @map("tenant_id") @db.Uuid
+  transactionType String @map("transaction_type")
+  lastValue       Int    @default(0) @map("last_value")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, transactionType])
+  @@map("document_sequences")
+}
+
+model StatusChangeLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  entityType     String   @map("entity_type")
+  entityId       String   @map("entity_id") @db.Uuid
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  previousStatus String   @map("previous_status")
+  newStatus      String   @map("new_status")
+  reason         String?
+  changedAt      DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+
+  @@index([tenantId, entityType, entityId])
+  @@map("status_change_logs")
+}
+
+// ─── Chart of Accounts ────────────────────────────────────────────────────────
+
+model Account {
+  id             String         @id @default(uuid()) @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  accountNumber  String         @map("account_number")
+  name           String
+  type           AccountType
+  subtype        AccountSubtype
+  normalBalance  String         @map("normal_balance") // "DEBIT" or "CREDIT"
+  parentId       String?        @map("parent_id") @db.Uuid
+  isSystem       Boolean        @default(false) @map("is_system")
+  isActive       Boolean        @default(true) @map("is_active")
+  sourceEntityId String?        @map("source_entity_id") @db.Uuid
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  parent       Account?           @relation("AccountParent", fields: [parentId], references: [id])
+  children     Account[]          @relation("AccountParent")
+  journalLines JournalEntryLine[]
+
+  @@unique([tenantId, accountNumber])
+  @@index([tenantId, subtype])
+  @@index([tenantId, sourceEntityId])
+  @@map("accounts")
+}
+
+model JournalEntry {
+  id          String                 @id @default(uuid()) @db.Uuid
+  tenantId    String                 @map("tenant_id") @db.Uuid
+  entryNumber String                 @map("entry_number")
+  date        DateTime               @db.Date
+  description String
+  sourceType  JournalEntrySourceType @map("source_type")
+  sourceId    String                 @map("source_id") @db.Uuid
+  isVoid      Boolean                @default(false) @map("is_void")
+  createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  lines  JournalEntryLine[]
+
+  @@unique([tenantId, entryNumber])
+  @@index([tenantId, sourceType, sourceId])
+  @@index([tenantId, date])
+  @@map("journal_entries")
+}
+
+model ChatLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  userMessage  String   @map("user_message") @db.Text
+  toolCalls    Json?    @map("tool_calls")
+  finalAnswer  String?  @map("final_answer") @db.Text
+  provider     String
+  modelUsed    String   @map("model_used")
+  totalLatency Int      @map("total_latency")
+  errorCode    String?  @map("error_code")
+  errorMessage String?  @map("error_message") @db.Text
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([tenantId, createdAt])
+  @@index([userId, createdAt])
+  @@map("chat_logs")
+}
+
+model JournalEntryLine {
+  id               String  @id @default(uuid()) @db.Uuid
+  journalEntryId   String  @map("journal_entry_id") @db.Uuid
+  accountId        String  @map("account_id") @db.Uuid
+  customerId       String? @map("customer_id") @db.Uuid
+  supplierId       String? @map("supplier_id") @db.Uuid
+  variantId        String? @map("variant_id") @db.Uuid
+  paymentAccountId String? @map("payment_account_id") @db.Uuid
+  debit            Decimal  @default(0) @db.Decimal(15, 2)
+  credit           Decimal  @default(0) @db.Decimal(15, 2)
+  description      String?
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  journalEntry   JournalEntry    @relation(fields: [journalEntryId], references: [id])
+  account        Account         @relation(fields: [accountId], references: [id])
+  customer       Customer?       @relation(fields: [customerId], references: [id])
+  supplier       Supplier?       @relation(fields: [supplierId], references: [id])
+  variant        ProductVariant? @relation(fields: [variantId], references: [id])
+  paymentAccount PaymentAccount? @relation(fields: [paymentAccountId], references: [id])
+
+  @@index([accountId])
+  @@index([journalEntryId])
+  @@index([customerId])
+  @@index([supplierId])
+  @@index([variantId])
+  @@index([paymentAccountId])
+  @@map("journal_entry_lines")
+}
